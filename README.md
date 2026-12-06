@@ -1,6 +1,6 @@
 # effects-rollercoast — Unicorn Viz effect pack
 
-**Version 0.5.1**
+**Version 0.5.2**
 
 Ride effects: First Drop, Corkscrew, Night Coaster, Mine Train, Coaster Cam,
 Log Flume.
@@ -66,6 +66,9 @@ Coaster), `torch_gain` (Mine Train), `cam_offset` (Coaster Cam), `splash_gain`
 
 ## Changelog
 
+- **0.5.2** — Speed changes no longer jump the rides.  All six integrate the
+  ride on the CPU and now declare `SPEED_TIME_BIAS` / `SPEED_TIME_SCALE` 1 / 0
+  so core's `apply_speed` leaves their clock alone (audit 2026-11-26 P2-1).
 - **0.5.1** — Each ride supplies its own zoom-randomizer floor. The app's
   randomizer reads `random_zoom_min` off the live effect, and its own default
   starts at 0.30, well past the point a track stops reading, so config.toml

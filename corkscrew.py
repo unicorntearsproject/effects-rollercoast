@@ -41,7 +41,7 @@ import numpy as np
 
 from unicornviz.effects.base import AudioData, BaseEffect
 
-__version__ = '0.5.1'
+__version__ = '0.5.2'
 
 # One lap, in metres. Shared by the CPU physics and the track sampler.
 CIRCUIT = 900.0
@@ -485,6 +485,9 @@ class Corkscrew(BaseEffect):
     NAME = 'Corkscrew'
     AUTHOR = 'unicorn-viz'
     TAGS = ['rollercoast', 'ride', 'neon', 'intense', 'energetic', 'hard']
+    # Motion is CPU-integrated: a speed change leaves self.time alone.
+    SPEED_TIME_BIAS = 1.0
+    SPEED_TIME_SCALE = 0.0
     PING_PONG_FRIENDS = [
         'First Drop', 'Night Coaster', 'Mine Train', 'Coaster Cam',
         'Log Flume', 'Audio Spectrum',

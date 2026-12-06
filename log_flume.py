@@ -48,7 +48,7 @@ import numpy as np
 
 from unicornviz.effects.base import AudioData, BaseEffect
 
-__version__ = '0.5.1'
+__version__ = '0.5.2'
 
 # One lap, in metres. Shared by the CPU physics and the track sampler.
 CIRCUIT = 780.0
@@ -528,6 +528,9 @@ class LogFlume(BaseEffect):
     NAME = 'Log Flume'
     AUTHOR = 'unicorn-viz'
     TAGS = ['rollercoast', 'ride', 'water', 'neon', 'energetic', 'chill']
+    # Motion is CPU-integrated: a speed change leaves self.time alone.
+    SPEED_TIME_BIAS = 1.0
+    SPEED_TIME_SCALE = 0.0
     PING_PONG_FRIENDS = [
         'First Drop', 'Corkscrew', 'Night Coaster', 'Mine Train',
         'Coaster Cam', 'Audio Spectrum',
