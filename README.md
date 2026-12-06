@@ -1,6 +1,6 @@
 # effects-rollercoast — Unicorn Viz effect pack
 
-**Version 0.5.3**
+**Version 0.5.4**
 
 Ride effects: First Drop, Corkscrew, Night Coaster, Mine Train, Coaster Cam,
 Log Flume.
@@ -16,6 +16,8 @@ tangent, roll from the lateral curvature, so banking falls out of the geometry
 instead of being animated on top of it. The structure is drawn by marching the
 curve from far to near and measuring each pixel's distance to the projected
 segment, which is what lets a hill crest genuinely occlude the track beyond it.
+The curve is sampled into that table, with the camera basis, once per frame at
+the end of `update()`; `render()` only uploads the preallocated arrays.
 
 **The track is a closed circuit.** `trackPoint(s)` is a loop that returns to its
 own station, so every ride laps forever inside a bounded footprint and you see
@@ -66,6 +68,10 @@ Coaster), `torch_gain` (Mine Train), `cam_offset` (Coaster Cam), `splash_gain`
 
 ## Changelog
 
+- **0.5.4** — The track table and camera are built in `update()` instead of
+  `render()`, which now only uploads preallocated arrays (1-5 ms of numpy
+  work per ride per frame left the draw path).  The picture is byte-identical
+  (audit 2026-11-26 P2-3).
 - **0.5.3** — The `march_steps` setting works: every ride failed to start at
   any value but its default (the shader's track tables were a fixed size), so
   12-96 now all run, and lower values are the rides' quality/cost lever.

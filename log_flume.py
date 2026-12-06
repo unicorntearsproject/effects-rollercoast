@@ -48,7 +48,7 @@ import numpy as np
 
 from unicornviz.effects.base import AudioData, BaseEffect
 
-__version__ = '0.5.3'
+__version__ = '0.5.4'
 
 # One lap, in metres. Shared by the CPU physics and the track sampler.
 CIRCUIT = 780.0
@@ -613,6 +613,11 @@ class LogFlume(BaseEffect):
         self._tbl_l = np.zeros((self._steps + 1, 4), dtype='f4')
         self._tbl_n = np.zeros((self._steps + 1, 4), dtype='f4')
         self._probe = np.zeros(3, dtype=np.float64)
+        self._march_s = np.zeros(self._steps + 1, dtype=np.float64)
+        self._cam_pos = np.zeros(3, dtype='f4')
+        self._cam_right = np.zeros(3, dtype='f4')
+        self._cam_up = np.zeros(3, dtype='f4')
+        self._cam_fwd = np.zeros(3, dtype='f4')
         self._build_march()
 
     def _build_march(self) -> None:
@@ -624,7 +629,8 @@ class LogFlume(BaseEffect):
         and the correctness one -- there is a single source of truth for the
         circuit rather than a GLSL copy and a Python copy free to drift.
         """
-        s = self._travel + NEAR + self._march_f2 * FAR
+        s = np.multiply(self._march_f2, FAR, out=self._march_s)
+        s += self._travel + NEAR
         pts = track_point(s, self._seed)
         lat, nrm = track_frame(s, self._seed)
         self._tbl_p[:, :3] = pts
@@ -647,14 +653,25 @@ class LogFlume(BaseEffect):
         shake = self._shake
         pos = here + up * 1.9 + right * shake * 0.25 + up * shake * 0.18
 
+        self._cam_pos[:] = pos
+        self._cam_right[:] = right
+        self._cam_up[:] = up
+        self._cam_fwd[:] = fwd
+
+    def _upload_march(self) -> None:
+        """Upload the table and camera ``_build_march()`` filled.
+
+        The render-side half of the march: writes from preallocated
+        arrays only, so render() stays free of numpy work.
+        """
         p = self._prog
-        p['iP'].write(self._tbl_p.tobytes())
-        p['iL'].write(self._tbl_l.tobytes())
-        p['iN'].write(self._tbl_n.tobytes())
-        p['iCamPos'].value = tuple(float(x) for x in pos)
-        p['iCamRight'].value = tuple(float(x) for x in right)
-        p['iCamUp'].value = tuple(float(x) for x in up)
-        p['iCamFwd'].value = tuple(float(x) for x in fwd)
+        p['iP'].write(self._tbl_p)
+        p['iL'].write(self._tbl_l)
+        p['iN'].write(self._tbl_n)
+        p['iCamPos'].write(self._cam_pos)
+        p['iCamRight'].write(self._cam_right)
+        p['iCamUp'].write(self._cam_up)
+        p['iCamFwd'].write(self._cam_fwd)
 
     def update(self, dt: float, audio: AudioData) -> None:
         """Advance the train by conserving energy, and track the audio."""
@@ -711,6 +728,9 @@ class LogFlume(BaseEffect):
         # Travel stays inside one lap forever, so no coordinate ever grows.
         self._travel = (self._travel
                         + dt * speed * v * (0.8 + self._bass * 0.5)) % CIRCUIT
+        # The march is built here, not in render(): it is numpy work that
+        # allocates, and render() is the allocation-free hot path.
+        self._build_march()
 
     def render(self) -> None:
         """Upload ride state and draw the view from the front car."""
@@ -745,7 +765,7 @@ class LogFlume(BaseEffect):
         p['iEmber'].write(self._tbl_ember.tobytes())
         p['iSplash'].value = float(self._splash)
         p['iSplashGain'].value = max(0.0, float(self.parameters['splash_gain']))
-        self._build_march()
+        self._upload_march()
         self._vao.render(moderngl.TRIANGLE_STRIP)
 
     def destroy(self) -> None:
