@@ -1,6 +1,6 @@
 # effects-rollercoast — Unicorn Viz effect pack
 
-**Version 0.5.2**
+**Version 0.5.3**
 
 Ride effects: First Drop, Corkscrew, Night Coaster, Mine Train, Coaster Cam,
 Log Flume.
@@ -66,6 +66,13 @@ Coaster), `torch_gain` (Mine Train), `cam_offset` (Coaster Cam), `splash_gain`
 
 ## Changelog
 
+- **0.5.3** — The `march_steps` setting works: every ride failed to start at
+  any value but its default (the shader's track tables were a fixed size), so
+  12-96 now all run, and lower values are the rides' quality/cost lever.
+  Corkscrew's inversions roll about the direction of travel: the first one
+  snapped, and on a fifth of activations was not a full roll.  The rides'
+  shader clock and Mine Train's rock scroll no longer pop when they wrap
+  (2-4x a frame step before, ~1x now) (audit 2026-11-26 P2-2, P2-4, P2-9).
 - **0.5.2** — Speed changes no longer jump the rides.  All six integrate the
   ride on the CPU and now declare `SPEED_TIME_BIAS` / `SPEED_TIME_SCALE` 1 / 0
   so core's `apply_speed` leaves their clock alone (audit 2026-11-26 P2-1).

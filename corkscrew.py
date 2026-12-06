@@ -41,7 +41,7 @@ import numpy as np
 
 from unicornviz.effects.base import AudioData, BaseEffect
 
-__version__ = '0.5.2'
+__version__ = '0.5.3'
 
 # One lap, in metres. Shared by the CPU physics and the track sampler.
 CIRCUIT = 900.0
@@ -72,6 +72,10 @@ TAU = 2.0 * math.pi
 STEPS = 46
 NEAR = 2.0
 FAR = 430.0
+# Shader clock period, s.  Every rate the shader applies to its clock turns a
+# whole number of cycles in 200*pi s, so the wrap is seamless; the 300 s wrap
+# it replaces jumped the picture 3x a frame step (audit 2026-11-26 P2-9).
+TIME_WRAP = 200.0 * math.pi
 
 _VERT = """
 #version 330
@@ -85,6 +89,9 @@ void main() {
 
 _FRAG = """
 #version 330
+// March steps; _init() rewrites this line from the march_steps parameter, so
+// it must come before the table uniforms that are sized from it.
+#define STEPS 46
 uniform float iTime;
 uniform vec2  iResolution;
 uniform float iBass;
@@ -108,9 +115,9 @@ uniform vec4  iEmber[7];
 // The march table, sampled on the CPU once per frame. xyz is the world point
 // on the centreline; iP.w is s, the distance along the circuit, which the
 // structure uses to place ties and bents.
-uniform vec4  iP[47];
-uniform vec4  iL[47];      // xyz = lateral unit vector at that point
-uniform vec4  iN[47];      // xyz = normal ("up" out of the track bed)
+uniform vec4  iP[STEPS + 1];
+uniform vec4  iL[STEPS + 1];  // xyz = lateral unit vector at that point
+uniform vec4  iN[STEPS + 1];  // xyz = normal ("up" out of the track bed)
 uniform vec3  iCamPos;
 uniform vec3  iCamRight;
 uniform vec3  iCamUp;
@@ -120,7 +127,6 @@ out vec4 fragColor;
 
 #define PI  3.14159265
 #define TAU 6.28318530
-#define STEPS 46
 
 float hash21(vec2 p) {
     p = mod(p, 512.0);
@@ -185,7 +191,9 @@ vec3 skyColour(vec2 p, float tb) {
 
 void main() {
     float A = iResolution.x / max(iResolution.y, 1.0);
-    float tb = mod(iTime, 300.0);
+    // Already wrapped on the CPU at TIME_WRAP (200*pi), so this mod is a
+    // no-op -- kept because Mesa compiles Log Flume 1.4 ms slower without it.
+    float tb = mod(iTime, 628.3185307);
     float shake = iBass * 0.5 + iPunch * 0.8;
     // A short punch of field of view on the beat: the cheapest thing that
     // makes a first-person ride feel like it is being hit by the music.
@@ -457,14 +465,31 @@ def track_roll(s: np.ndarray, seed: float, roll_force: float = 1.0) -> np.ndarra
     return bank + spiral * roll_force
 
 
+def rolled_frame(tan: np.ndarray, roll: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Lateral and normal for direction ``tan``, rolled by ``roll`` about it.
+
+    The horizon-level lateral is rotated about the direction of travel.  The
+    0.5.2 build tilted a world-space up vector about the world Z axis instead,
+    which is a roll only while the track heads along Z: elsewhere the first
+    inversion snapped, and on a fifth of activations netted under half a turn
+    (audit 2026-11-26 P2-4).  Heading along +Z both give the same frame.
+    """
+    world_up = np.zeros_like(tan)
+    world_up[..., 1] = 1.0
+    lat0 = _unit(np.cross(tan, world_up))
+    nrm0 = np.cross(lat0, tan)
+    c = np.cos(roll)[..., None]
+    s = np.sin(roll)[..., None]
+    lat = lat0 * c + nrm0 * s
+    return lat, np.cross(lat, tan)
+
+
 def track_frame(s: np.ndarray, seed: float,
                 roll_force: float = 1.0) -> tuple[np.ndarray, np.ndarray]:
     """Lateral and normal unit vectors at ``s``, rolled with the track."""
     roll = track_roll(s, seed, roll_force)
     tan = _unit(track_point(s + 1.5, seed) - track_point(s - 1.5, seed))
-    up = np.stack([np.sin(roll), np.cos(roll), np.zeros_like(roll)], axis=-1)
-    lat = _unit(np.cross(tan, up))
-    return lat, np.cross(lat, tan)
+    return rolled_frame(tan, roll)
 
 
 def lift_weight(s: float) -> float:
@@ -579,10 +604,9 @@ class Corkscrew(BaseEffect):
                         - track_point(t - 1.5, self._seed))[0]
         ahead = _unit(track_point(t + 22.0, self._seed)[0] - here)
         fwd = _unit(tangent + (ahead - tangent) * 0.5)
-        roll = float(track_roll(t, self._seed, rf)[0])
-        world_up = np.array([math.sin(roll), math.cos(roll), 0.0])
-        right = _unit(np.cross(fwd, world_up))
-        up = np.cross(right, fwd)
+        roll = track_roll(t, self._seed, rf)
+        right, up = rolled_frame(fwd[None, :], roll)
+        right, up = right[0], up[0]
         shake = self._shake
         pos = here + up * 1.9 + right * shake * 0.25 + up * shake * 0.18
 
@@ -645,7 +669,7 @@ class Corkscrew(BaseEffect):
     def render(self) -> None:
         """Upload ride state and draw the view from the front car."""
         p = self._prog
-        p['iTime'].value = float(self.time)
+        p['iTime'].value = float(self.time % TIME_WRAP)
         p['iResolution'].value = (float(self.width), float(self.height))
         p['iBass'].value = self._bass
         p['iMid'].value = self._mid
@@ -663,7 +687,8 @@ class Corkscrew(BaseEffect):
         p['iRing'].value = float(self._ring)
 
         # Ember placement is identical for every pixel, so it happens here.
-        k = (self.time % 300.0) * (0.11 + self._ember_i * 0.017) + self._ember_i * 0.371
+        # Float64, so the clock needs no wrap (one relocated every ember).
+        k = self.time * (0.11 + self._ember_i * 0.017) + self._ember_i * 0.371
         eph = k % 1.0
         ehx = (np.sin(np.floor(k) * 12.9898 + self._ember_i * 78.233)
                * 43758.5453) % 1.0

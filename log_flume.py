@@ -48,7 +48,7 @@ import numpy as np
 
 from unicornviz.effects.base import AudioData, BaseEffect
 
-__version__ = '0.5.2'
+__version__ = '0.5.3'
 
 # One lap, in metres. Shared by the CPU physics and the track sampler.
 CIRCUIT = 780.0
@@ -79,6 +79,14 @@ TAU = 2.0 * math.pi
 STEPS = 40
 NEAR = 2.0
 FAR = 400.0
+# Shader clock periods, s.  Every sine of iTime turns a whole number of cycles
+# in 200*pi s.  The droplet phase fract(t * 0.8) and the glint hash
+# floor(... + t * 0.6) are not sines, so they read iTimeB, wrapped where
+# 0.8 * t is whole and 0.6 * t is a multiple of the hash's 512-cell period.
+# The single 300 s wrap these replace jumped the picture 4x a frame step
+# (audit 2026-11-26 P2-9).
+TIME_WRAP = 200.0 * math.pi
+TIME_WRAP_B = 2560.0
 
 _VERT = """
 #version 330
@@ -92,7 +100,11 @@ void main() {
 
 _FRAG = """
 #version 330
+// March steps; _init() rewrites this line from the march_steps parameter, so
+// it must come before the table uniforms that are sized from it.
+#define STEPS 40
 uniform float iTime;
+uniform float iTimeB;      // the clock on TIME_WRAP_B, for non-sine consumers
 uniform vec2  iResolution;
 uniform float iBass;
 uniform float iMid;
@@ -115,9 +127,9 @@ uniform vec4  iEmber[7];
 // The march table, sampled on the CPU once per frame. xyz is the world point
 // on the centreline; iP.w is s, the distance along the circuit, which the
 // structure uses to place ties and bents.
-uniform vec4  iP[41];
-uniform vec4  iL[41];      // xyz = lateral unit vector at that point
-uniform vec4  iN[41];      // xyz = normal ("up" out of the track bed)
+uniform vec4  iP[STEPS + 1];
+uniform vec4  iL[STEPS + 1];  // xyz = lateral unit vector at that point
+uniform vec4  iN[STEPS + 1];  // xyz = normal ("up" out of the track bed)
 uniform vec3  iCamPos;
 uniform vec3  iCamRight;
 uniform vec3  iCamUp;
@@ -129,7 +141,6 @@ out vec4 fragColor;
 
 #define PI  3.14159265
 #define TAU 6.28318530
-#define STEPS 40
 
 float hash21(vec2 p) {
     p = mod(p, 512.0);
@@ -222,7 +233,9 @@ vec3 skyColour(vec2 p, float tb) {
 
 void main() {
     float A = iResolution.x / max(iResolution.y, 1.0);
-    float tb = mod(iTime, 300.0);
+    // Already wrapped on the CPU at TIME_WRAP (200*pi), so this mod is a
+    // no-op -- kept because Mesa compiles Log Flume 1.4 ms slower without it.
+    float tb = mod(iTime, 628.3185307);
     float shake = iBass * 0.5 + iPunch * 0.8;
     // A short punch of field of view on the beat: the cheapest thing that
     // makes a first-person ride feel like it is being hit by the music.
@@ -243,7 +256,7 @@ void main() {
             gnd += mix(vec3(0.30, 0.85, 1.0), palette(iHue + 0.25), 0.35)
                  * smoothstep(0.55, 1.0, rip) * (0.20 + iBass * 0.45);
             gnd += vec3(0.8, 0.95, 1.0)
-                 * step(0.9945, hash21(floor(g.xz * 2.0 + tb * 0.6)))
+                 * step(0.9945, hash21(floor(g.xz * 2.0 + iTimeB * 0.6)))
                  * (0.4 + iTreble * 1.0);
             col = mix(col, gnd, exp(-td * 0.004));
         }
@@ -395,7 +408,7 @@ void main() {
         col = mix(col, vec3(0.86, 0.96, 1.0), sheet * splash * 0.75);
         for (int i = 0; i < 14; i++) {
             float fi = float(i);
-            float ph = fract(tb * 0.8 + fi * 0.137);
+            float ph = fract(iTimeB * 0.8 + fi * 0.137);
             vec2 dp = vec2((hash21(vec2(fi, 1.0)) - 0.5) * 1.5,
                            -0.45 + ph * 1.1 - ph * ph * 0.55);
             vec2 dv = p - dp;
@@ -702,7 +715,8 @@ class LogFlume(BaseEffect):
     def render(self) -> None:
         """Upload ride state and draw the view from the front car."""
         p = self._prog
-        p['iTime'].value = float(self.time)
+        p['iTime'].value = float(self.time % TIME_WRAP)
+        p['iTimeB'].value = float(self.time % TIME_WRAP_B)
         p['iResolution'].value = (float(self.width), float(self.height))
         p['iBass'].value = self._bass
         p['iMid'].value = self._mid
@@ -720,7 +734,8 @@ class LogFlume(BaseEffect):
         p['iRing'].value = float(self._ring)
 
         # Ember placement is identical for every pixel, so it happens here.
-        k = (self.time % 300.0) * (0.11 + self._ember_i * 0.017) + self._ember_i * 0.371
+        # Float64, so the clock needs no wrap (one relocated every ember).
+        k = self.time * (0.11 + self._ember_i * 0.017) + self._ember_i * 0.371
         eph = k % 1.0
         ehx = (np.sin(np.floor(k) * 12.9898 + self._ember_i * 78.233)
                * 43758.5453) % 1.0
